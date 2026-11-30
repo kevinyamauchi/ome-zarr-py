@@ -1,20 +1,16 @@
+import warnings
 from collections.abc import Callable
 from typing import Any, Self, TypedDict
 
 import numpy as np
 import pytest
 import zarr
-from ome_zarr_models.v06.coordinate_transforms import (
-    AnyTransform,
-    CoordinateSystem,
-    CoordinateSystemIdentifier,
-)
 from pydantic import TypeAdapter
-from yaozarrs import v06
 from yaozarrs.v06 import (
     AffineTransformation,
     ByDimensionItem,
     ByDimensionTransformation,
+    CoordinateSystem,
     CoordinateSystemRef,
     CoordinateTransformation,
     DisplacementsTransformation,
@@ -35,7 +31,7 @@ from ome_zarr.classes.tnd_utils import (
 )
 from ome_zarr.utils import download
 
-transform_adapter = TypeAdapter(AnyTransform)
+transform_adapter = TypeAdapter(CoordinateTransformation)
 
 TRANSFORMS = [
     {"type": "scale", "scale": (1.0, 1.0)},
@@ -110,7 +106,7 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         scale={"y": 1.0, "x": 1.0},
     )
 
-    additional_cs = v06.CoordinateSystem.model_validate(
+    additional_cs = CoordinateSystem.model_validate(
         {
             "name": "additional",
             "axes": [
@@ -120,7 +116,7 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         }
     )
 
-    additional_tf = TypeAdapter(CoordinateTransformation).validate_python(
+    additional_tf = transform_adapter.validate_python(
         {
             "type": "rotation",
             "rotation": ((0.0, -1.0), (1.0, 0.0)),
@@ -136,12 +132,10 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         coordinate_transformations=[additional_tf],
     )
 
-    # avoid leaking transform mutations into other tests
-    transform = transform.copy()
     transform = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="physical", path="imageA"),
-            "output": CoordinateSystemIdentifier(name="physical", path="imageB"),
+            "input": CoordinateSystemRef(name="physical", path="imageA"),
+            "output": CoordinateSystemRef(name="physical", path="imageB"),
         }
     )
 
@@ -244,27 +238,24 @@ def test_create_scene_with_coordinate_systems(test_data_dir, transform):
         }
     )
 
-    transform1 = transform.copy()
-    transform1 = transform1.model_copy(
+    transform1 = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="physical", path="imageA"),
-            "output": CoordinateSystemIdentifier(name="world"),
+            "input": CoordinateSystemRef(name="physical", path="imageA"),
+            "output": CoordinateSystemRef(name="world"),
         }
     )
 
-    transform2 = transform.copy()
-    transform2 = transform2.model_copy(
+    transform2 = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="world"),
-            "output": CoordinateSystemIdentifier(name="world2"),
+            "input": CoordinateSystemRef(name="world"),
+            "output": CoordinateSystemRef(name="world2"),
         }
     )
 
-    transform3 = transform.copy()
-    transform3 = transform3.model_copy(
+    transform3 = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="world2"),
-            "output": CoordinateSystemIdentifier(name="physical", path="imageB"),
+            "input": CoordinateSystemRef(name="world2"),
+            "output": CoordinateSystemRef(name="physical", path="imageB"),
         }
     )
 
@@ -570,6 +561,98 @@ def test_scene_with_displacements(test_data_dir):
     for image in dfield_img.images:
         assert image.axes_types["c"] == "displacement"
     assert dfield_img.metadata.coordinateSystems[0].axes[0].discrete
+
+
+def _two_image_scene():
+    """A scene of two images, a coordinate system and two transformations."""
+    images = [
+        OMEZarrMultiscale(
+            OMEZarrImage(data=create_data((16, 16)), axes="yx", name=name),
+            scale_factors=[2],
+        )
+        for name in ("imageA", "imageB")
+    ]
+    return OMEZarrScene(
+        images=images,
+        coordinate_transformations=[
+            ScaleTransformation(
+                scale=(2.0, 2.0),
+                input=CoordinateSystemRef(name="physical", path="imageA"),
+                output=CoordinateSystemRef(name="world"),
+            ),
+            TranslationTransformation(
+                translation=(1.0, 2.0),
+                input=CoordinateSystemRef(name="physical", path="imageB"),
+                output=CoordinateSystemRef(name="world"),
+            ),
+        ],
+        coordinate_systems=[
+            CoordinateSystem(
+                name="world",
+                axes=[{"name": "y", "type": "space"}, {"name": "x", "type": "space"}],
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_scene_setters(test_data_dir, container):
+    """What is set can be written without serializer warnings, and read back."""
+    scene = _two_image_scene()
+    systems = [
+        *scene.coordinate_systems,
+        scene.coordinate_systems[0].model_copy(update={"name": "other"}),
+    ]
+    transforms = [
+        scene.coordinate_transformations[0],
+        scene.coordinate_transformations[1].model_copy(
+            update={"output": CoordinateSystemRef(name="other")}
+        ),
+    ]
+    scene.coordinate_systems = container(systems)
+    scene.coordinate_transformations = container(transforms)
+    # the properties are tuples, whatever was set
+    assert scene.coordinate_systems == tuple(systems)
+    assert scene.coordinate_transformations == tuple(transforms)
+
+    path = str(test_data_dir / "test_scene_setters.zarr")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Pydantic serializer warnings")
+        scene.to_ome_zarr(path, overwrite=True)
+
+    scene_read = OMEZarrScene.from_ome_zarr(path)
+    assert scene_read.coordinate_systems == tuple(systems)
+    assert scene_read.coordinate_transformations == tuple(transforms)
+
+
+def test_scene_without_transformations(test_data_dir):
+    """A scene needs at least one transformation, when creating and reading."""
+    scene = _two_image_scene()
+    with pytest.raises(ValueError, match="coordinateTransformations"):
+        OMEZarrScene(
+            images=scene.images,
+            coordinate_transformations=[],
+            coordinate_systems=scene.coordinate_systems,
+        )
+
+    path = str(test_data_dir / "test_scene_empty.zarr")
+    scene.to_ome_zarr(path, overwrite=True)
+    group = zarr.open_group(path, mode="r+")
+    ome = group.attrs["ome"]
+    ome["scene"]["coordinateTransformations"] = []
+    group.attrs["ome"] = ome
+    with pytest.raises(ValueError, match="coordinateTransformations"):
+        OMEZarrScene.from_ome_zarr(path)
+
+
+def test_scene_undeclared_coordinate_system():
+    """A transformation to a coordinate system that isn't declared is rejected."""
+    scene = _two_image_scene()
+    with pytest.raises(ValueError, match="'world' has no 'path'"):
+        OMEZarrScene(
+            images=scene.images,
+            coordinate_transformations=scene.coordinate_transformations,
+        )
 
 
 class CaseBuilder:
