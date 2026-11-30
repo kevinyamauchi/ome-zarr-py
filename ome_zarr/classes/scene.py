@@ -17,7 +17,7 @@ from zarr.storage import StoreLike
 
 from .image import OMEZarrMultiscale
 from .tnd_utils import (
-    ozmp_tf_to_tnd_spaced,
+    yaozarrs_tf_to_tnd_spaced,
 )
 
 VECTOR_FIELD_AXIS = 0
@@ -177,7 +177,7 @@ class OMEZarrScene:
             # convert to transformnd transform and add to graph
             target_cs_dict = self.get_coordinate_system(tf.output.path, tf.output.name)
             target_cs = target_cs_dict[(tf.output.path or "", tf.output.name)]
-            tnd_transform = ozmp_tf_to_tnd_spaced(
+            tnd_transform = yaozarrs_tf_to_tnd_spaced(
                 tf,
                 zarr_context="",
                 source_cs=source_cs,
@@ -213,7 +213,7 @@ class OMEZarrScene:
                             tgt_cs = img._get_descendant_coordinate_system(
                                 img_tf.output
                             )
-                        ind_transform = ozmp_tf_to_tnd_spaced(
+                        ind_transform = yaozarrs_tf_to_tnd_spaced(
                             img_tf,
                             zarr_context=subgroup,
                             source_cs=src_cs,

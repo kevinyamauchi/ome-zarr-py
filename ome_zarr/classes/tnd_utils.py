@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 VECTOR_FIELD_AXIS = 0
 
 
-def ozmp_tf_to_tnd_spaced(
+def yaozarrs_tf_to_tnd_spaced(
     transform: CoordinateTransformation,
     zarr_context: str = "",
     source_cs: CoordinateSystem | None = None,
@@ -43,7 +43,7 @@ def ozmp_tf_to_tnd_spaced(
     if transform.input is None or transform.output is None:
         raise UnsupportedTransformation("Missing coordinate system", transform)
 
-    t = _ozmp_tf_to_tnd(
+    t = _yaozarrs_tf_to_tnd(
         transform,
         zarr_context,
         _get_ndim(source_cs),
@@ -119,7 +119,7 @@ def _setup_vectorfield_args(
     )
 
 
-def _ozmp_tf_to_tnd(
+def _yaozarrs_tf_to_tnd(
     transform: CoordinateTransformation,
     zarr_context: str,
     source_ndim: int | None,
@@ -211,7 +211,7 @@ def _ozmp_tf_to_tnd(
     elif transform.type == "byDimension":
         tnd_sub_transforms = [
             tnd.transforms.SubTransform(
-                transform=_ozmp_tf_to_tnd(
+                transform=_yaozarrs_tf_to_tnd(
                     t.transformation,
                     zarr_context,
                     len(t.inputAxes),
@@ -239,7 +239,7 @@ def _ozmp_tf_to_tnd(
         elif len(transform.transformations) == 1:
             return tnd.TransformSequence(
                 [
-                    _ozmp_tf_to_tnd(
+                    _yaozarrs_tf_to_tnd(
                         ts[0],
                         zarr_context,
                         source_ndim,
@@ -250,20 +250,20 @@ def _ozmp_tf_to_tnd(
             )
 
         inner = [
-            _ozmp_tf_to_tnd(
+            _yaozarrs_tf_to_tnd(
                 ts[0], zarr_context, source_ndim, None, coordinate_displacements
             )
         ]
         for t in ts[1:-1]:
             src_ndim = inner[-1].ndims.target
             inner.append(
-                _ozmp_tf_to_tnd(
+                _yaozarrs_tf_to_tnd(
                     t, zarr_context, src_ndim, None, coordinate_displacements
                 )
             )
         src_ndim = inner[-1].ndims.target
         inner.append(
-            _ozmp_tf_to_tnd(
+            _yaozarrs_tf_to_tnd(
                 ts[-1], zarr_context, src_ndim, target_ndim, coordinate_displacements
             )
         )

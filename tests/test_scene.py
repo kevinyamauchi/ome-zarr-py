@@ -26,8 +26,8 @@ from yaozarrs.v06 import (
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale, OMEZarrScene
 from ome_zarr.classes.tnd_utils import (
     UnsupportedTransformation,
-    _ozmp_tf_to_tnd,
     _setup_vectorfield_args,
+    _yaozarrs_tf_to_tnd,
 )
 from ome_zarr.utils import download
 
@@ -787,7 +787,7 @@ def test_convert_transformations(
         "coordinate_displacements": dict(),
     }
     defaults.update(kwargs)
-    t = _ozmp_tf_to_tnd(transform, **defaults)
+    t = _yaozarrs_tf_to_tnd(transform, **defaults)
 
     rng = np.random.default_rng(1991)
     in_coords = rng.uniform(-100, 100, (10, t.ndims.source))
@@ -815,7 +815,7 @@ def test_setup_vectorfield():
 )
 def test_no_dimensionality(transform: CoordinateTransformation):
     with pytest.raises(UnsupportedTransformation):
-        _ozmp_tf_to_tnd(transform, "", None, None, dict())
+        _yaozarrs_tf_to_tnd(transform, "", None, None, dict())
 
 
 @pytest.mark.parametrize(
@@ -827,13 +827,13 @@ def test_no_dimensionality(transform: CoordinateTransformation):
 )
 def test_path_form_unsupported(transform: CoordinateTransformation):
     with pytest.raises(UnsupportedTransformation, match="Path-form"):
-        _ozmp_tf_to_tnd(transform, "", 2, 2, dict())
+        _yaozarrs_tf_to_tnd(transform, "", 2, 2, dict())
 
 
 @pytest.mark.parametrize(("seq_len",), [(1,), (2,), (3,), (4,)])
 def test_convert_sequence(seq_len):
     scale = ScaleTransformation(scale=(2, 3))
-    _ozmp_tf_to_tnd(
+    _yaozarrs_tf_to_tnd(
         SequenceTransformation(transformations=(scale,) * seq_len),
         ",",
         None,
