@@ -1,11 +1,8 @@
-import logging
 from collections.abc import Callable
 from typing import Any, Self, TypedDict
 
 import numpy as np
-import ome_zarr_models.v06.coordinate_transforms as ozmt
 import pytest
-import transformnd as tnd
 import zarr
 from ome_zarr_models.v06.coordinate_transforms import (
     AnyTransform,
@@ -13,6 +10,21 @@ from ome_zarr_models.v06.coordinate_transforms import (
     CoordinateSystemIdentifier,
 )
 from pydantic import TypeAdapter
+from yaozarrs.v06 import (
+    AffineTransformation,
+    ByDimensionItem,
+    ByDimensionTransformation,
+    CoordinateSystemRef,
+    CoordinateTransformation,
+    DisplacementsTransformation,
+    IdentityTransformation,
+    MapAxisTransformation,
+    ProjectAxisTransformation,
+    RotationTransformation,
+    ScaleTransformation,
+    SequenceTransformation,
+    TranslationTransformation,
+)
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale, OMEZarrScene
 from ome_zarr.classes.tnd_utils import (
@@ -22,7 +34,6 @@ from ome_zarr.classes.tnd_utils import (
 )
 from ome_zarr.utils import download
 
-logger = logging.getLogger(__name__)
 transform_adapter = TypeAdapter(AnyTransform)
 
 TRANSFORMS = [
@@ -586,8 +597,8 @@ class CaseBuilder:
         return pytest.mark.parametrize(self.params, self.cases, ids=self.ids)(test_fn)
 
 
-class OzmpTfKwargs(TypedDict):
-    """Ome-Zarr-Models-Py TransForm KeyWord ARGumentS"""
+class TfKwargs(TypedDict):
+    """TransForm KeyWord ARGumentS"""
 
     zarr_context: str
     source_ndim: int | None
@@ -595,111 +606,115 @@ class OzmpTfKwargs(TypedDict):
     coordinate_displacements: dict[str, Any]
 
 
+# expected: the transformation of a single point, written by hand from the spec
 @ (
-    CaseBuilder(["ozm_transform", "kwargs"])
-    .add(ozmt.Identity(), {"source_ndim": 3}, id="identity")
-    .add(ozmt.Scale(scale=(2, 3)), {}, id="scale")
-    .add(ozmt.Translation(translation=(2, 3)), {}, id="translation")
-    .add(ozmt.Affine(affine=((1, 0, 0), (0, 1, 0))), {}, id="affine")
-    .add(ozmt.Affine(affine=((1, 0, 0), (0, 1, 0), (0, 0, 1))), {}, id="affine_square")
-    .add(ozmt.MapAxis(mapAxis=(2, 1, 0)), {}, id="mapAxis")
+    CaseBuilder(["transform", "expected", "kwargs"])
+    .add(IdentityTransformation(), lambda p: p, {"source_ndim": 3}, id="identity")
+    .add(ScaleTransformation(scale=(2, 3)), lambda p: p * [2, 3], {}, id="scale")
     .add(
-        ozmt.ProjectAxis(createdOutputs=(1,), droppedInputs=(0,)),
+        TranslationTransformation(translation=(2, 3)),
+        lambda p: p + [2, 3],
+        {},
+        id="translation",
+    )
+    .add(
+        AffineTransformation(affine=((1, 0, 0), (0, 1, 0))),
+        lambda p: p,
+        {},
+        id="affine",
+    )
+    .add(
+        # a 3x3 matrix maps 2D points to 3D points, it isn't a homogeneous matrix
+        AffineTransformation(affine=((1, 0, 0), (0, 1, 0), (0, 0, 1))),
+        lambda p: [p[0], p[1], 1],
+        {},
+        id="affine_square",
+    )
+    .add(
+        MapAxisTransformation(mapAxis=(2, 1, 0)),
+        lambda p: [p[2], p[1], p[0]],
+        {},
+        id="mapAxis",
+    )
+    .add(
+        ProjectAxisTransformation(createdOutputs=(1,), droppedInputs=(0,)),
+        lambda p: [p[1], 0, p[2]],
         {"source_ndim": 3},
         id="projectAxis",
     )
-    .add(ozmt.Rotation(rotation=((1, 0), (0, 1))), {}, id="rotation")
     .add(
-        ozmt.ByDimension(
+        RotationTransformation(rotation=((1, 0), (0, 1))),
+        lambda p: p,
+        {},
+        id="rotation",
+    )
+    .add(
+        ByDimensionTransformation(
             transformations=(
-                ozmt.ByDimensionTransform(
-                    inputAxes=(0, 2), outputAxes=(0, 2), transformation=ozmt.Identity()
+                ByDimensionItem(
+                    inputAxes=(0, 2),
+                    outputAxes=(0, 2),
+                    transformation=IdentityTransformation(),
                 ),
-                ozmt.ByDimensionTransform(
+                ByDimensionItem(
                     inputAxes=(1,),
                     outputAxes=(1,),
-                    transformation=ozmt.Translation(translation=(10,)),
+                    transformation=TranslationTransformation(translation=(10,)),
                 ),
             )
         ),
+        lambda p: p + [0, 10, 0],
         {},
         id="byDimension",
     )
     .add(
-        ozmt.Sequence(
+        SequenceTransformation(
             transformations=(
-                ozmt.Translation(translation=(2, 3)),
-                ozmt.Scale(scale=(10, 100)),
+                TranslationTransformation(translation=(2, 3)),
+                ScaleTransformation(scale=(10, 100)),
             )
         ),
+        lambda p: (p + [2, 3]) * [10, 100],
         {},
         id="sequence",
     )
     .add(
         # slice (2D) -> volume (3D): project a new axis, then translate into place
-        ozmt.Sequence(
+        SequenceTransformation(
             transformations=(
-                ozmt.ProjectAxis(createdOutputs=(0,)),
-                ozmt.Translation(translation=(30, 0, 0)),
+                ProjectAxisTransformation(createdOutputs=(0,)),
+                TranslationTransformation(translation=(30, 0, 0)),
             )
         ),
+        lambda p: [30, p[0], p[1]],
         {"source_ndim": 2},
         id="sequence_projectAxis_translation",
     )
 ).parametrize
 def test_convert_transformations(
-    ozm_transform: ozmt.AnyTransform, kwargs: OzmpTfKwargs
+    transform: CoordinateTransformation,
+    expected: Callable[[np.ndarray], Any],
+    kwargs: TfKwargs,
 ):
-    defaults: OzmpTfKwargs = {
+    defaults: TfKwargs = {
         "zarr_context": "",
         "source_ndim": None,
         "target_ndim": None,
         "coordinate_displacements": dict(),
     }
     defaults.update(kwargs)
-    t = _ozmp_tf_to_tnd(ozm_transform, **defaults)
-    assert t is not None
-    check_transforms_equivalent(ozm_transform, t)
+    t = _ozmp_tf_to_tnd(transform, **defaults)
 
-
-def check_transforms_equivalent(
-    ozm_transform: ozmt.AnyTransform, tnd_transform: tnd.Transform
-):
-    ndim = tnd_transform.ndims.source
     rng = np.random.default_rng(1991)
-    in_coords = rng.uniform(-100, 100, (10, ndim))
-    tnd_results = tnd_transform.apply(in_coords)
-    try:
-        ozm_results = np.array(
-            [ozm_transform.transform_point(row) for row in in_coords]
-        )
-        assert tnd_results == pytest.approx(ozm_results)
-    except NotImplementedError:
-        logger.info(
-            "ome-zarr-models does not implement coordinate transformations for %s",
-            ozm_transform,
-        )
-    except ValueError as e:
-        if isinstance(ozm_transform, ozmt.Affine) and "dimensionality" in str(e):
-            pytest.xfail(
-                "Affine dimensionality check bug resolved in https://github.com/ome-zarr-models/ome-zarr-models-py/pull/481"
-            )
-        raise
-
-    tnd_inv = tnd_transform.invert()
-    try:
-        if ozm_transform.has_inverse:
-            assert (
-                tnd_inv is not None
-            ), "ome-zarr-models implements inversion but transformnd does not"
-    except NotImplementedError:
-        pass
+    in_coords = rng.uniform(-100, 100, (10, t.ndims.source))
+    out_coords = np.array([expected(row) for row in in_coords])
+    assert t.apply(in_coords) == pytest.approx(out_coords)
 
 
 def test_setup_vectorfield():
-    t = ozmt.Displacements(
-        input=CoordinateSystemIdentifier(name="in_name", path="in_path"),
-        output=CoordinateSystemIdentifier(name="out_name", path="out_path"),
+    t = DisplacementsTransformation(
+        input=CoordinateSystemRef(name="in_name", path="in_path"),
+        output=CoordinateSystemRef(name="out_name", path="out_path"),
         path="dpath",
     )
 
@@ -710,21 +725,36 @@ def test_setup_vectorfield():
 @pytest.mark.parametrize(
     ("transform",),
     [
-        (ozmt.Identity(),),
-        (ozmt.Sequence(transformations=tuple()),),
-        (ozmt.ProjectAxis(droppedInputs=(0,)),),
+        (IdentityTransformation(),),
+        (ProjectAxisTransformation(droppedInputs=(0,)),),
     ],
 )
-def test_no_dimensionality(transform: AnyTransform):
+def test_no_dimensionality(transform: CoordinateTransformation):
     with pytest.raises(UnsupportedTransformation):
         _ozmp_tf_to_tnd(transform, "", None, None, dict())
 
 
+@pytest.mark.parametrize(
+    ("transform",),
+    [
+        (AffineTransformation(path="affine"),),
+        (RotationTransformation(path="rotation"),),
+    ],
+)
+def test_path_form_unsupported(transform: CoordinateTransformation):
+    with pytest.raises(UnsupportedTransformation, match="Path-form"):
+        _ozmp_tf_to_tnd(transform, "", 2, 2, dict())
+
+
 @pytest.mark.parametrize(("seq_len",), [(1,), (2,), (3,), (4,)])
 def test_convert_sequence(seq_len):
-    scale = ozmt.Scale(scale=(2, 3))
+    scale = ScaleTransformation(scale=(2, 3))
     _ozmp_tf_to_tnd(
-        ozmt.Sequence(transformations=(scale,) * seq_len), ",", None, None, dict()
+        SequenceTransformation(transformations=(scale,) * seq_len),
+        ",",
+        None,
+        None,
+        dict(),
     )
 
 
