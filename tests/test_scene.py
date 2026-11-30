@@ -10,6 +10,7 @@ from ome_zarr_models.v06.coordinate_transforms import (
     CoordinateSystemIdentifier,
 )
 from pydantic import TypeAdapter
+from yaozarrs import v06
 from yaozarrs.v06 import (
     AffineTransformation,
     ByDimensionItem,
@@ -109,7 +110,7 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         scale={"y": 1.0, "x": 1.0},
     )
 
-    additional_cs = CoordinateSystem.model_validate(
+    additional_cs = v06.CoordinateSystem.model_validate(
         {
             "name": "additional",
             "axes": [
@@ -119,7 +120,7 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         }
     )
 
-    additional_tf = TypeAdapter(AnyTransform).validate_python(
+    additional_tf = TypeAdapter(CoordinateTransformation).validate_python(
         {
             "type": "rotation",
             "rotation": ((0.0, -1.0), (1.0, 0.0)),
