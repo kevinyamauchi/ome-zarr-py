@@ -10,8 +10,6 @@ from typing import Any, Literal, cast
 import dask.array as da
 import numpy as np
 import zarr
-from ome_zarr_models.common.image_label_types import LabelBase as Label
-from ome_zarr_models.common.omero import Omero
 from ome_zarr_models.v05.multiscales import (
     Multiscale as MultiscaleV05,
 )
@@ -34,6 +32,7 @@ from ome_zarr_models.v06.multiscales import (
     Multiscale as MultiscaleV06,
 )
 from pydantic import ValidationError
+from yaozarrs.v06 import ImageLabel, Omero
 from zarr.storage import StoreLike
 
 from ome_zarr.scale import Methods
@@ -1148,7 +1147,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
     ----------
     images : list[OMEZarrImage]
         List of label images at each pyramid level.
-    image_label : Label | None
+    image_label : ImageLabel | None
         Optional image-label metadata for rendering label images, or None if not provided.
     metadata : ome_zarr_models.v05.multiscales.Multiscale
         The OME-Zarr metadata associated with this multiscale image,
@@ -1161,7 +1160,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
             Get information about a coordinate system defined on this multiscale.
     """
 
-    _image_label: Label | None
+    _image_label: ImageLabel | None
 
     def __init__(
         self,
@@ -1203,7 +1202,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
             for label in label_values
         ]
 
-        self._image_label = Label.model_validate(
+        self._image_label = ImageLabel.model_validate(
             {
                 "colors": colors,
                 "source": {"image": "../.."},
@@ -1225,30 +1224,30 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         return self.get_local_coordinate_system(csid.name)
 
     @property
-    def image_label(self) -> Label | None:
+    def image_label(self) -> ImageLabel | None:
         """
         Get the image label metadata associated with this multiscale image.
 
         Returns
         -------
-        ome_zarr_models.common.image_label_types.LabelBase | None
+        yaozarrs.v06.ImageLabel | None
             The image label metadata if available, otherwise `None`.
         """
         return self._image_label
 
     @image_label.setter
-    def image_label(self, value: Label | None):
+    def image_label(self, value: ImageLabel | None):
         """
         Set the image label metadata.
 
         Parameters
         ----------
-        value : ome_zarr_models.common.image_label_types.LabelBase | None
-            The new image label metadata to set. Must be an instance of `LabelBase` or `None`.
+        value : yaozarrs.v06.ImageLabel | None
+            The new image label metadata to set. Must be an instance of `ImageLabel` or `None`.
         """
-        if value is not None and not isinstance(value, Label):
+        if value is not None and not isinstance(value, ImageLabel):
             raise TypeError(
-                f"Expected an instance of Label or None, received {type(value)}"
+                f"Expected an instance of ImageLabel or None, received {type(value)}"
             )
         self._image_label = value
 
@@ -1261,7 +1260,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         overwrite: bool = False,
     ) -> list:
 
-        if self._image_label is not None and isinstance(self._image_label, Label):
+        if self._image_label is not None and isinstance(self._image_label, ImageLabel):
             if version == "0.4":
                 image_label_meta = self._image_label.model_dump(
                     exclude_none=True, by_alias=True
@@ -1309,6 +1308,6 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
 
         if image_label_dict is not None:
             try:
-                self._image_label = Label.model_validate(image_label_dict)
+                self._image_label = ImageLabel.model_validate(image_label_dict)
             except ValidationError as e:
                 LOGGER.warning("Invalid image-label metadata: %s", e)
